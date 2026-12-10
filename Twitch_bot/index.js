@@ -1,15 +1,19 @@
-// index.js
-// First step: connect to Twitch chat and print incoming messages.
 
 const fs = require('fs');
 const path = require('path');
+const gameQueue = require('./gameQueue');  
+const { startOverlayServer } = require('./overlayServer');
+const OVERLAY_PORT = 3000;
 
 const lockFile = path.join(__dirname, '.bot.lock');
 const database = require('./db'); // Import the database module
 const { coinFlip } = require('./games/coinFlip'); // Import the games module
 const MIN_BET = 10; // Minimum bet amount for the coin flip game
 const MAX_BET = 100000; // Maximum bet amount for the coin flip game
-const { levelFromXp, levelUpBonus } = require('./levelConfig');
+const COIN_ANIMATION_MS = 4000; 
+const DAILY_COOLDOWN_MS = 24 * 60 * 60 * 1000; 
+const DAILY_BONUS_POINTS = 100; 
+const { levelFromXp, levelUpBonus, xpForLevel } = require('./levelConfig');
 
 function isProcessRunning(pid) {
   try {
@@ -77,13 +81,51 @@ const client = new tmi.Client({
   channels: [process.env.TWITCH_CHANNEL], // which channel(s) to join
 });
 
+
+  const overlay = startOverlayServer(OVERLAY_PORT);
+
   
   const commands = new Map(); 
   commands.set('hello', handleHello);
   commands.set('points', handlePoints);
   commands.set('givepoints', handleGivePoints);
   commands.set('coin', handleCoinFlip);
+  commands.set('level', handleLevel);
+  commands.set('daily', handleDaily);
+  commands.set('overlaytest', handleOverlayTest);
 
+
+function handleOverlayTest(channel, tags, args) {
+  overlay.broadcast({ type: 'test', text: `hello from ${tags.username}` });
+}
+
+function handleDaily(channel, tags, args) {
+    const username = tags.username;
+    const user = database.createOrGetUser(username);
+
+    const cutoff = new Date(Date.now() - DAILY_COOLDOWN_MS).toISOString();
+
+    const updatedUser = database.recordDaily({ userId: user.id, amount: DAILY_BONUS_POINTS, cutoff });
+
+    if (updatedUser === null) {
+      client.say(channel, `${username}, you have already claimed your daily points`);
+      return;
+    }
+
+    client.say(channel, `${username}, you have claimed your daily ${DAILY_BONUS_POINTS} points! You now have ${updatedUser.total_points} points.`);
+  }
+
+
+  function handleLevel(channel, tags, args) {
+    const username = tags.username;
+    const user = database.createOrGetUser(username);
+    const level = levelFromXp(user.total_xp);
+    
+
+    const xpToNext = xpForLevel(level + 1) - user.total_xp;
+    client.say(channel, `${username}, level ${level} · ${xpToNext} XP to level ${level + 1}`)
+
+  }
 
   function checkLevelUp(channel, username, userBefore, userAfter) {
     const fromLevel = levelFromXp(userBefore.total_xp);
@@ -120,26 +162,42 @@ const client = new tmi.Client({
 
     const game = coinFlip(amount);
 
-    const finalUser = database.recordGameResult({
-    userId: user.id,
-    gameName: 'coin_flip',
-    result: game.result,
-    stake: game.bet,
-    payout: game.payout,
-    xp: game.xp
+      gameQueue.enqueue({
+    durationMs: COIN_ANIMATION_MS,
+    onStart: () => {
+      overlay.broadcast({
+        type: 'coin_flip',
+        username,
+        bet: game.bet,
+        result: game.result,
+        payout: game.payout,
+      });
+    },
+    onDone: () => {
+      // Fetch fresh state here: earlier queued games of the same user may have changed XP.
+      const userBefore = database.createOrGetUser(username);
+
+      database.recordGameResult({
+        userId: user.id,
+        gameName: 'coin_flip',
+        result: game.result,
+        stake: game.bet,
+        payout: game.payout,
+        xp: game.xp,
+      });
+
+      const userAfter = database.createOrGetUser(username);
+
+      // your existing win/lose chat message here, e.g.:
+      if (game.result === 'win') {
+        client.say(channel, `${username}, you won ${game.payout} points! You now have ${userAfter.total_points} points.`);
+      } else {
+        client.say(channel, `${username}, you lost ${game.bet} points. You now have ${userAfter.total_points} points.`);
+      }
+
+      checkLevelUp(channel, username, userBefore, userAfter);
+    },
     });
-
-    if (game.result === 'win') {
-
-      client.say(channel, `${username}, wins! and won ${game.payout - game.bet} points. You earned ${game.xp} XP.`);
-    } 
-    
-    else {
-      client.say(channel, `${username}, loses! You lost ${game.bet} points. You earned ${game.xp} XP.`);
-    }
-
-    checkLevelUp(channel, username, user, finalUser);
-
   }
 
   function handlePoints(channel, tags, args) {

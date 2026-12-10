@@ -10,7 +10,8 @@ db.exec(
         id INTEGER PRIMARY KEY,
         username TEXT UNIQUE,
         total_xp INTEGER NOT NULL DEFAULT 0,
-        total_points INTEGER NOT NULL DEFAULT 0
+        total_points INTEGER NOT NULL DEFAULT 0,
+        last_daily_at TEXT
     )`
 );
 
@@ -43,6 +44,7 @@ db.exec(
     `INSERT OR IGNORE INTO games (name) VALUES ('slots'), ('duel'), ('coin_flip'), ('level_up'), ('daily'), ('passive')`
      
     );
+
     
 
 

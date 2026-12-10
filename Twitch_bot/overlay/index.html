@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Overlay</title>
+  <style>
+    body { margin: 0; background: #222; color: #fff; font-family: monospace; }
+    #log { margin: 0; padding: 8px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <pre id="log"></pre>
+  <script>
+    const log = document.getElementById('log');
+
+    function addLine(text) {
+      log.textContent += text + '\n';
+    }
+
+    function connect() {
+      const socket = new WebSocket('ws://' + location.host);
+
+      socket.onopen = () => addLine('connected');
+
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        addLine(JSON.stringify(message));
+      };
+      socket.onclose = () => {
+        addLine('disconnected, retrying in 2 s...');
+        setTimeout(connect, 2000);
+      };
+    }
+
+    connect();
+  </script>
+</body>
+</html>

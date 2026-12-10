@@ -8,6 +8,11 @@ const db = new DatabaseSync(dbPath);
 
 const STARTING_POINTS = 100;
 
+const claimDaily = db.prepare(`
+  UPDATE users
+  SET total_points = total_points + ?, last_daily_at = ?
+  WHERE id = ? AND (last_daily_at IS NULL OR last_daily_at <= ?)
+`);
 
 const createUser = db.prepare(
     ` INSERT OR IGNORE INTO users (username, total_points) VALUES (?, ?)`
@@ -152,7 +157,46 @@ function recordLevelUp({ userId, fromLevel, toLevel, bonus }) {
   return getUserById.get(userId);
 }
 
+function recordDaily({ userId, amount, cutoff }) {
+
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error('Amount must be a positive integer.');
+  }
+
+  const gameRow = getGame.get('daily');
+  if (!gameRow) throw new Error('Game not found');
+  const now = new Date().toISOString();
+
+  db.exec('BEGIN');
+  try {
+    const res = claimDaily.run(amount, now, userId, cutoff);
+    if (res.changes === 0) {
+      db.exec('ROLLBACK');
+      return null;               
+    }
+
+    insertGameEvent.run(      
+      userId,
+      gameRow.id,
+      now,
+      'daily',
+      amount,
+      0,
+      JSON.stringify({})
+    );
+
+    db.exec('COMMIT');
+
+
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+
+  return getUserById.get(userId);
+}
 
 
 
-module.exports = { createOrGetUser, addUserPoints, spendUserPoints, recordGameResult, recordLevelUp };
+
+module.exports = { createOrGetUser, addUserPoints, spendUserPoints, recordGameResult, recordLevelUp, recordDaily, };
